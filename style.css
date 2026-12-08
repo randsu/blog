@@ -1,0 +1,65 @@
+:root {
+  color-scheme: light dark;
+  --bg: #fdfdfc;
+  --fg: #1c1c1c;
+  --muted: #62625e;
+  --link: #0b57d0;
+  --rule: #dcdcd6;
+  --code-bg: #f1f1ec;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #16171a;
+    --fg: #e4e4e1;
+    --muted: #a0a09a;
+    --link: #8ab4f8;
+    --rule: #34363b;
+    --code-bg: #212327;
+  }
+}
+
+body {
+  max-width: 70ch;
+  margin: 0 auto;
+  padding: 2rem 1.25rem 4rem;
+  background: var(--bg);
+  color: var(--fg);
+  font: 1.0625rem/1.65 system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  overflow-wrap: break-word;
+}
+
+h1, h2, h3 { line-height: 1.25; margin: 2.2em 0 0.6em; }
+h1 { font-size: 2rem; margin-top: 1em; }
+h2 { font-size: 1.45rem; }
+h3 { font-size: 1.2rem; }
+
+a { color: var(--link); }
+nav a { text-decoration: none; }
+
+.meta { color: var(--muted); margin: 0.2em 0; font-size: 0.95rem; }
+article > header { margin-bottom: 2.5rem; padding-bottom: 1.25rem; border-bottom: 1px solid var(--rule); }
+
+li { margin: 0.5em 0; }
+
+figure { margin: 2rem 0; }
+img {
+  display: block;
+  max-width: 100%;
+  height: auto;
+  margin: 0 auto;
+  background: #fff; /* the sketches are black ink on transparent */
+  border-radius: 4px;
+}
+figcaption { color: var(--muted); font-size: 0.9rem; margin-top: 0.6rem; }
+
+pre {
+  background: var(--code-bg);
+  padding: 1rem;
+  border-radius: 4px;
+  overflow-x: auto;
+}
+code { font: 0.9em/1.5 ui-monospace, "Cascadia Mono", Consolas, Menlo, monospace; }
+
+.posts { list-style: none; padding: 0; }
+.posts time { color: var(--muted); display: inline-block; min-width: 10.5em; }

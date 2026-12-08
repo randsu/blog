@@ -1,0 +1,202 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Be careful with GUID as clustered index – Richard Sundby Anderssen</title>
+<meta name="author" content="Richard Sundby Anderssen">
+<link rel="canonical" href="https://novanet.no/be-careful-with-guid-as-clustered-index/">
+<link rel="stylesheet" href="../../style.css">
+</head>
+<body>
+<nav><a href="../../index.html">← All posts</a></nav>
+<article>
+<header>
+<h1>Be careful with GUID as clustered index</h1>
+<p class="meta">Richard Sundby Anderssen · <time datetime="2022-10-21">21 October 2022</time></p>
+<p class="meta">Originally published at <a href="https://novanet.no/be-careful-with-guid-as-clustered-index/">novanet.no</a></p>
+</header>
+<!-- article-body -->
+<h2 id="h-tl-dr">TL;DR</h2>
+
+<ul>
+<li>In a relational database, primary keys are essential. Don&#8217;t roll without them.</li>
+
+<li>Primary key is by default promoted to the clustered index for the table.</li>
+
+<li>Table rows are physically stored in clustered index order on disk.</li>
+
+<li>An ever-increasing integer key is always generated chronologically in order, so every new row is added at the end, which usually is ideal; see left pane below.</li>
+
+<li>Random GUID primary keys comes in random order, so new rows often have to be squeezed in between existing rows when stored physically, which can be ineffective and costly; see right pane below.</li>
+</ul>
+
+<figure><img src="images/image-6.png" width="1122" height="475" alt="Two SQL Server Management Studio query windows side by side. Left: a table with an int IDENTITY(1,1) clustered primary key; four inserted rows come back with keys 1, 2, 3, 4 in insertion order, labelled Sequential. Right: a table with a uniqueidentifier clustered primary key defaulting to newid(); the same four inserts come back in the order 3, 1, 4, 2, labelled Random, with the leading hex digit of each GUID&#x27;s last byte group (2, 3, 7, A) outlined in red."><figcaption>A select with no ORDER BY clause returns rows in physical order. Uniqueidentifier datatype aka. GUID compares a bit strange. The most significant part is the rightmost byte group (separated by -). Furthermore, within that group, the most significant part is the leftmost byte, which gives the ordering 2 &lt; 3 &lt; 7 &lt; A (hexadecimally) as indicated with the tiny red border in the results pane in SQL Server Management Studio.</figcaption></figure>
+
+<ul>
+<li>❗Unless very light circumstances (not production environment, few rows/inserts, light load, rare access etc..), you should administer random GUID clustered indexes with care.</li>
+
+<li><strong>👉&nbsp;</strong>A good option might instead be to<strong>&nbsp;</strong>introduce an ever-increasing integer identity key, and instead make your random GUID an unique, non-clustered index column, thus enabling both excellent internal, technical performance as well as global identification. 🦄</li>
+</ul>
+
+<h3 id="h-performance-is-magical">Performance is magical</h3>
+
+<p>The performance of a modern relational database management system always blew me away. It still strikes me as feeling like some kind of magic. That much data. So complicated queries. And even still&#8230; those lightning fast execution times. In the computer science classes I remember we learned about the theory of different kind of sorting and lookup trees, like binary trees, M-way trees and so forth. We also implemented some of them. But what about actual, real life practice? Where the boots hit the ground, in the professional arena? It&#8217;s been very interesting to investigate and dissect this mystery, to peek into a few parts of implementation inside balanced search-trees as used in row-level indexes within the Microsoft SQL Server system. But, there are pitfalls lurking in the complexities&#8230;</p>
+
+<h3 id="h-a-good-idea">A good idea</h3>
+
+<p>For example in the Domain Driven Design-paradigm, it&#8217;s often tutored that the application should set the logical identifier for an entity &#8211; not have some infrastructure like a storage layer decide that. And it&#8217;s handy that its globally unique, thus a GUID is a great fit; it&#8217;s conceptually clever to have an identifier that&#8217;s unique across tables, databases, servers and companies.</p>
+
+<p>Amongst other things, integrating, synchronizing, importing and exporting between different locations can be much less painful and effective, simply by having one identifier to which is unique across different realms.</p>
+
+<h3 id="h-era-of-code-first">Era of code-first</h3>
+
+<p>In the present era of code-first, you are most likely using some kind of an object-relational mapper like for instance Microsoft Entity Framework.<br>So far, so good.</p>
+
+<p>And the ORM will happily accommodate that C# type GUID as the identifier of your table&#8217;s rows. And shield you from some of the technical database implementation details, which, inherently is a good thing, so that not every developer also need to be a database administrator, like in the old days.</p>
+
+<h3 id="h-what-is-a-clustered-index">What is a clustered index?</h3>
+
+<p>A clustered index basically stores keys and physical pointers to a node in the level below. The key values in a node effectively becomes thresholds. The search key is compared to these thresholds. If the search key</p>
+
+<ul>
+<li>is smaller than the smallest threshold, the leftmost pointer is chosen.</li>
+
+<li>is greater than the greatest threshold, the rightmost pointer is chosen.</li>
+
+<li>falls into the range of key values between any two consecutive thresholds, the pointer between them are chosen.</li>
+
+<li>is exactly the same as a threshold, then the pointer to the immediate left of that treshold is chosen (as a convention).</li>
+</ul>
+
+<p>Then the chosen pointer is followed to a node in the level below (aka. a &laquo;hop&raquo;). That node might be yet another intermediate index node with key values and pointers only. In that case, the same process as above repeats. But if instead the node below is a leaf data node, in the bottom, then that node contains the data rows as well as the their key values, and the search is complete. The data is &nbsp;hence &laquo;clustered&raquo; together, in the exact order of their index key values.</p>
+
+<p>But the actual operation underlying the search, might be a select, an insert, an update or a delete. And when that operation changes the data pages, the clustered index tree above might have to change as well.</p>
+
+<p>In other words, the top root and intermediate nodes below contain tables of index keys and pointers, and the leaf nodes contains the full row data (except when columns are too big to fit, then the datapage itself also contain pointers to special data pages, but lets keep this simple).</p>
+
+<p>It&#8217;s a balanced+ tree, meaning that there can only be allowed a maximum difference of one intermediate node layer in any path. The tree is continually flattened, to keep the number of hops needed to lookup an index, as low as possible, for all different key values, and therefore as fast as possible.</p>
+
+<h3 id="h-nodes-consists-of-data-pages-within-physical-files">Nodes consists of data pages within physical files</h3>
+
+<figure><img src="images/image-2.png" width="845" height="1229" alt="Hand-drawn sketch titled Data pages within database files. A data page is drawn as a sheet with a 96 byte page header at the top, data rows below it, free space, and a slot array at the bottom. Lines connect it to one of many stacked pages that make up a data file."><figcaption>SQL Server reads and writes to the disk in terms of discrete, physical blocks called pages.<br></figcaption></figure>
+
+<h3 id="h-what-does-an-index-tree-look-like">What does an index tree look like?</h3>
+
+<p>Here is a simplified example with a 5-way B+ tree.</p>
+
+<figure><img src="images/Blog-Careful-with-guids-page-4.png" width="1315" height="1890" alt="Hand-drawn 5 way B+ tree. A root node with keys 5, 9, 13, 17 points to five intermediate nodes holding keys 1 to 4, 5 to 8, 9 to 12, 13 to 16 and 17 to 20, each key with a record pointer (rp); one pointer leads to a leaf/data row for key 12. Notes underneath: B-tree rules: root has at least two pointers, other nodes are filled with at least m/2 rounded upwards, the tree grows bottom-up. B+ is also: only record pointers in leafs, copy of parent key in child, double-linked list of pointers in leaf nodes."><figcaption>As opposed to only 4 index rows in the above simplified drawing, in SQL Server the index nodes are consisting of pages of each being 8192 bytes, where a page header takes up 96 bytes, which gives 8 060 usable bytes for data rows (and something called the offset array).</figcaption></figure>
+
+<h3 id="h-realistic-sql-server-b-index-tree">Realistic SQL Server B+ index tree</h3>
+
+<figure><img src="images/image-8.png" width="1302" height="1633" alt="Hand-drawn sketch titled Clustered index table, 8 kb page. The root node is one page with a 96 byte header, records, free space and a slot array; each record holds a key (int is 4 bytes, max 900 bytes) and a 6 byte pointer to a physical address. Keys 100, 200 and 300 split the pointers into pages with keys below 100, 100 to 200, 200 to 300 and above 300. These point to one or more levels of double-linked intermediate nodes holding keys 1 to 100, 101 to 200, 201 to 300 and 301 onwards, which in turn point to a single data level of double-linked leaf nodes containing the rows themselves with ID and NAME columns."><figcaption>Each node will usually contain many more rows than 100 in a real system</figcaption></figure>
+
+<p>A small index key size will let us store many index rows (keys + pointers) in each 8-KB index node page. A bigger key size will use more bytes per row, resulting in less index rows &#8211; this can possibly mean more intermediate node levels, even many more for tables with many rows. &nbsp;</p>
+
+<p>That&#8217;s all fine and dandy. &nbsp;We can understand that a 16 byte GUID key will take up four times as much space as a 4 byte integer, which makes the number of levels and hops bigger and slower for big tables.</p>
+
+<h3 id="h-more-details-on-how-index-keys-are-searched">More details on how index keys are searched</h3>
+
+<p>When the engine (decides it should) do a search based on any index key, it starts from the top, hop down to the next node level (vertically down in the tree), by following a 6 byte node pointer in the index row. Pointer adresses consists of data file id, page id and offset id within that page.</p>
+
+<p>Which pointer is decided based upon whether the key value in question is less than or greater than that row key. There is a pointer below and a pointer above all key values. And after some hops, it lands in the bottom node layer, the so called leaf node layer, and this is also where the actual rowdata is usually stored (binary large objects like varchar [max] and variable length columns that overflow the 8 kilobyte page limit are also stored here, but in different pages). If you inspect a query plan, this operation is called an &laquo;index seek&raquo; and is the most effective search method, and is what you should strive for.</p>
+
+<p>Intermediate index pages are double-linked, and when they are sequentially searched forwards or backwards (horizontally in the tree), it&#8217;s called an &laquo;index scan&raquo;. Data pages are also double-linked, and when scanned sequentially it&#8217;s very costly, require much I/O, takes longer to process, should be avoided, and that operation is called a &laquo;table scan&raquo;.</p>
+
+<h2 id="h-primary-key-as-default-clustered-key">Primary key as default clustered key</h2>
+
+<p>If you are using Microsoft SQL Server as your database system, the default behavior is that the primary key is automatically set to be the table&#8217;s clustered index &#8211; which now is a random, long string of letters and numbers.<br>There can be zero or one clustered index per table.</p>
+
+<p>This clustering key also gets used as the lookup value for any nonclustered indexes. The table&#8217;s datarows are stored in the order of the clustered index (actually as part of the clustered index itself; within the leaf nodes in a balanced tree). You can also set a clustered index on something other than the primary key.</p>
+
+<h3 id="h-hops-required-for-different-index-keys">Hops required for different index keys</h3>
+
+<p>If we use a single 4 byte&nbsp;<em><strong>integer</strong></em>&nbsp;as key, and adding 6 bytes as well for the child page pointer plus 2 bytes for the slot array entry, we get 12 bytes for each index row. If we take 8 060 bytes and divide by 12, we get 671 index rows on each index page.</p>
+
+<p>If we use a single&nbsp;<strong><em>GUID&nbsp;</em></strong>instead, that&#8217;s weighing in at 16 bytes bytes instead of 4, we get 24 bytes per row, which then give us 335 index rows per page.</p>
+
+<p>With integers we then can accommodate 671 total datarows fitting in the root node, which must point to an intermediate layer, where all index keys also fit, pointing to data in the leaf node layer, giving only two lookup hops. If we expand to one more level, we can accommodate 671^2 =&nbsp;<strong>450 241 rows</strong>, in three lookup hops.</p>
+
+<p>The hops required for a (single) GUID key will increase more as row count increases, because the extra 12 bytes contributes to fitting only&nbsp;<strong>112 225 rows</strong>&nbsp;in three lookup hops.</p>
+
+<p>However, the max size of an index row is 900 bytes. So with an extremely big index key of 900 bytes, you can only squeeze 8 index rows into a single page, because 8060 / 900 is 8,96 which is just below, but not quite, 9 rows unfortunately&#8230; Doing 8 x 8 gives us only&nbsp;<strong>64 rows</strong>&nbsp;that can be accommodated with three lookup jumps in the B+ search tree.</p>
+
+<h3 id="h-bigger-key-is-worse">Bigger key is worse</h3>
+
+<p>A bigger key hence means fewer index rows per page. An integer takes up only 4 bytes, while a GUID is &nbsp;&#8211; 4 times larger.</p>
+
+<p>The number of datarows at the leaf level determines how many levels of intermediate nodes are needed in the &laquo;balanced+&raquo; index hierarchy.</p>
+
+<p>(SQL Server actually makes a tradeoff in that paths from the root node to the bottom are allowed to differ with at most one level, indicative of the fact that upkeep of a perfectly balanced tree is not worth the effort)</p>
+
+<h3 id="h-identity-incremental-key">Identity incremental key</h3>
+
+<p>An ever increasing index key will always get inserted at the end of the leaf page, which makes the leaf pages most compact, which in turn means fewest hops to find the data.</p>
+
+<p>When the engine is always inserting at the very end, it&#8217;s likely that some degree of competition and contention of the same physical page on disk &#8211; by different processes who all want to write and update &#8211; will happen. They incur locks on the populate data-page, so that their data can be written. Some workflows makes updates to recently inserted rows, which can make this worse; read on.</p>
+
+<h3 id="h-expensive-expansive-updates">Expensive expansive updates</h3>
+
+<p>An &laquo;expansive&raquo; update means to expand row data, for example by updating a nullable VARCHAR from NULL to 50 bytes; let&#8217;s say an &laquo;UpdatedBy&raquo;-column. If the data page no longer have room after the expansion, the engine will have to make room, by performing a so called &laquo;page split&raquo;, that adds a new physical data page on the heap, and then move about half the data therein. This is costly and it also makes gaps in the physical ordering of the data &#8211; also known as index fragmentation.</p>
+
+<p>Whenever inserts, updates or deletes are done, the engine will automatically balance the tree of index nodes according to it&#8217;s rules.</p>
+
+<h3 id="h-random-guid-keys">Random GUID keys</h3>
+
+<p>When you use a random globally unique value as index key, in this case a UNIQUEIDENTIFIER column type that gets generated by using the function NEWID(), inserts are spread out more or less evenly across the index-values in the table. The physical table row data resides in the clustered index leaf nodes, that in turn are physical pages on the disk.</p>
+
+<p>Now that each new key is random, there is a huge chance that the data page where this key belongs is full. And then the engine must do a costly page-split, as mentioned before. Possible very often. Possibly all the time new rows are inserted. Which inherently worsen performance. Whether this inefficiency is negligible or unacceptable, depends on the specific case in question.</p>
+
+<figure><img src="images/Guid-as-clustered-index-guid-sort-order.drawio.png" width="1266" height="532" alt="Diagram of a bad page split. Four GUID keys arrive over time. The first three fill the first 8 kb leaf page. The fourth, a263ce36-..., sorts before the last existing row e9f8dc97-..., so it must be inserted in between; the e9f8dc97 row is moved to a newly allocated second 8 kb leaf page to make room, and the parent page now points to both leaf pages."><figcaption>In a &laquo;bad page split&raquo; some of the clustered index data must be moved into a new page, to make space for new key row, when new is ordered before or inbetween existing ones. This is a simplified example with just 3 rows fitting in each a datapage &#8211; in reality there will usually be more.</figcaption></figure>
+
+<h3 id="h-physical-order-matters">Physical order matters</h3>
+
+<p>When data pages on disk are not in physical order, it can increase disk operations, by having to resort to many smaller contiguous chunks being read instead of fewer big ones. When we now use solid state drives with few moving parts, the problem is however not quite as detrimental as when magnetic spinning drives was dominating the server-racks.</p>
+
+<p>Index fragmentation can also have an effect on which strategy the engine decides for performing the task at hand, also known as deciding on the best possible query execution plan. Current statistics about fragmentation is one of many factors that may influence this delicate decision.</p>
+
+<h3 id="h-using-surrogate-clustered-index">Using surrogate clustered index</h3>
+
+<p>Let me propose a possible solution to the problem of having a GUID clustered index key. Eat the cake, and have it too. Kinda.</p>
+
+<pre><code>1. Set the clustered index to a surrogate column, 
+   which ideally is an integer (or bigint) that automatically increases by 1.
+
+2. Then set a unique, non-clustered index on that GUID column,
+   for example named "PublicId", with t-sql type uniqueidentifier.</code></pre>
+
+<p>You will have good technical performance as well as having a unique logical identifier present and queryable.</p>
+
+<p>But, if you will &#8211; lets dig just a tad deeper.</p>
+
+<h3 id="h-fillfactor-to-the-rescue">Fillfactor to the rescue?</h3>
+
+<p>If you insist; an option when using GUIDs is to adjust the fill factor for the index. When new data pages are allocated, you can reserve written, blank space in the data on disk, which is reserved for new insertions or expanding updates. The fill factor is a percentage of how full the data page is filled when created as part of an index-modifying command, &nbsp;like recreate or rebuilding the index itself! New data pages are always filled to the maximum during a regular insert.</p>
+
+<p>A fillfactor of 80% makes about 20% of initial rows empty, and they are distributed between used row space. This means that there is a better chance that there is room for a data row when inserting a random key &#8211; possibly reaping the benefit of much less pressure on the last data node, because writing is now distributed across the whole index key range and hence across the range of pages.</p>
+
+<h3 id="h-an-increasing-guid-aka-newsequentialid">An increasing GUID aka. newsequentialid</h3>
+
+<p>You can instead of a random GUID use a GUID-like number that&#8217;s also globally unique, has 16 bytes, but comes in semi-sequential increasing order.</p>
+
+<p>❗When you use DEFAULT (newsequentialid()), the GUIDs might very well begin at a lower range when you restart the Windows operating system. (One of the operating systems&#8217; network card&#8217;s MAC addresses, together with some value that might change on reboot, are apparently involved in the formula).</p>
+
+<p>Or, perhaps less viable, but still possible; opt for generating sequential GUIDs externally as strings, for example from your dotnet code, by using Window&#8217;s&nbsp;<em>UuidCreateSequential-</em>function (but remember to reorder bits so that they are aligned with the aforementioned, peculiar SQL Server format for the uniqueidentifier datatype). And then converting your imported guid-string in t-sql:&nbsp;<em>CONVERT(uniqueidentifier, @YourExternalStringVariable)</em>.</p>
+
+<p><strong>Newsequentialid()</strong>&nbsp;is a bit faster to generate, because&nbsp;<strong>newid()</strong>-function is wrapping the windows-function&nbsp;<em>UuidCreate()</em>, which must randomly produce more bits/operates within more degrees of freedom, than it&#8217;s counterpart&nbsp;<strong>newsequentialid()</strong>, which wraps windows-function&nbsp;<em>UuidCreateSequential()).</em></p>
+
+<p>⚠️Apart from global uniqueness, and the fact that it&#8217;s not secure from cryptanalysis (algorithm is seeded with unique address of one network controller card, plus future values are predictable), a newsequentialid key is much like the integer key &#8211; except physically bigger, thus fewer are fitted into an index page, giving potentially more hops down the search tree. The lack of security regarding newsequentialid() can indeed be a showstopper in and of itself.</p>
+
+<figure><img src="images/image-7.png" width="1294" height="477" alt="Hand-drawn comparison titled Integer vs. newsequentialid vs newid, each with a small index tree. Integer: inserts make contention at the end, 4 byte autoincrement, rebuild depends on expansive updates. Newsequentialid: inserts make contention at the end, 16 byte autoincrement, same cons as integer but less effective, rebuild indexes occasionally. Newid: inserts are evenly distributed across the leaf pages, 16 byte random distribution, must adjust lower fillfactor, rebuild often."></figure>
+
+<h3 id="h-don-t-skip-maintenance-plans">Don&#8217;t skip maintenance plans</h3>
+
+<p>But as time goes by, and more rows are filling the pages, more pages are bound to split. When defragmentation is severe enough, the index will sorely need to be rebuilt or recreated, during which the physical order of pages on disk are realigned with the logical order of the values of the index key. That&#8217;s what recurringly execution maintenance plans are for, in a shorter interval than that of the filling of the pages. Rebuild/reorganize at regular intervals and/or in relation to statistics such as the level of index fragmentation.</p>
+
+<h3 id="h-a-warning-on-guids-and-fillfactor">A warning on GUIDs and fillfactor</h3>
+
+<p>⚠️Be careful! If you use random GUIDs as clustered index, then you should lower fill factor below 100%, try in small steps and measure over time. You can easily do more harm than good. One of the reasons that Microsoft doesn&#8217;t recommend lowering the fill factor below 100% in the general case, is that this blank space not only takes up disk space, but also cache space in memory and backups. If you lower fill factor from 100% to 50%, you roughly half the amount of actual rows that will fit within the 8 kilobyte pages.</p>
+<!-- /article-body -->
+</article>
+</body>
+</html>
